@@ -1,0 +1,6 @@
+streamlit>=1.40,<2
+pypdf>=5,<7
+numpy>=1.26,<3
+faiss-cpu>=1.9,<2
+oci>=2.150,<3
+python-dotenv>=1.0,<2
