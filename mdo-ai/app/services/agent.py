@@ -225,6 +225,8 @@ class LogisticsAgent:
         answer = self.generation_service.generate(question.strip(), context).strip()
         if not answer:
             answer = NOT_FOUND_ANSWER
+        if answer == NOT_FOUND_ANSWER:
+            return AgentResponse(answer=answer, sources=())
 
         unique_sources: list[SourceReference] = []
         seen: set[tuple[str, int]] = set()

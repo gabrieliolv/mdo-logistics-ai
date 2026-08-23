@@ -39,6 +39,65 @@ def _float_between_zero_and_one(name: str, default: float) -> float:
     return value
 
 
+def _boolean(name: str, default: bool = False) -> bool:
+    raw_value = os.getenv(name, str(default)).strip().lower()
+    if raw_value in {"1", "true", "yes", "on"}:
+        return True
+    if raw_value in {"0", "false", "no", "off"}:
+        return False
+    raise ConfigurationError(f"{name} deve ser true ou false.")
+
+
+def _contains_non_ascii(path: Path) -> bool:
+    return not str(path).isascii()
+
+
+def _windows_short_path(path: Path) -> Path | None:
+    """Return an ASCII 8.3 path when Windows makes one available."""
+    if os.name != "nt":
+        return None
+    try:
+        import ctypes
+
+        required = ctypes.windll.kernel32.GetShortPathNameW(str(path), None, 0)
+        if not required:
+            return None
+        buffer = ctypes.create_unicode_buffer(required)
+        written = ctypes.windll.kernel32.GetShortPathNameW(
+            str(path), buffer, required
+        )
+    except (AttributeError, OSError):
+        return None
+    if written and buffer.value.isascii():
+        return Path(buffer.value)
+    return None
+
+
+def _safe_windows_cache_dir() -> Path:
+    """Choose an ASCII-compatible cache path outside a Unicode project path."""
+    for variable in ("LOCALAPPDATA", "TEMP", "TMP"):
+        raw_base = os.getenv(variable, "").strip()
+        if not raw_base:
+            continue
+        base = Path(raw_base).expanduser()
+        if str(base).isascii():
+            return base / "mdo-logistics-ai" / "vector_store"
+        short_base = _windows_short_path(base)
+        if short_base is not None:
+            return short_base / "mdo-logistics-ai" / "vector_store"
+
+    # Avoid deriving the fallback from PROJECT_ROOT: it may contain Unicode.
+    drive = os.getenv("SystemDrive", "C:").rstrip("\\/") or "C:"
+    return Path(f"{drive}\\Users\\Public\\Documents\\mdo-logistics-ai\\vector_store")
+
+
+def _default_cache_dir(*, platform_name: str | None = None) -> Path:
+    project_cache = PROJECT_ROOT / ".cache" / "vector_store"
+    if (platform_name or os.name) == "nt" and _contains_non_ascii(project_cache):
+        return _safe_windows_cache_dir()
+    return project_cache
+
+
 @dataclass(frozen=True)
 class Settings:
     """Immutable settings shared across the application."""
@@ -52,6 +111,7 @@ class Settings:
     embedding_provider: str
     generation_provider: str
     local_embedding_dimension: int
+    show_rag_debug: bool
     oci_region: str
     oci_compartment_id: str
     oci_generation_model_id: str
@@ -68,9 +128,11 @@ class Settings:
             raise ConfigurationError("CHUNK_OVERLAP deve ser menor que CHUNK_SIZE.")
 
         data_dir = Path(os.getenv("DATA_DIR", str(PROJECT_ROOT / "data"))).expanduser()
-        cache_dir = Path(
-            os.getenv("CACHE_DIR", str(PROJECT_ROOT / ".cache" / "vector_store"))
-        ).expanduser()
+        raw_cache_dir = os.getenv("CACHE_DIR", "").strip()
+        # Do not resolve this path: CACHE_DIR may intentionally be external.
+        cache_dir = (
+            Path(raw_cache_dir).expanduser() if raw_cache_dir else _default_cache_dir()
+        )
 
         return cls(
             data_dir=data_dir,
@@ -82,6 +144,7 @@ class Settings:
             embedding_provider=os.getenv("EMBEDDING_PROVIDER", "auto").lower(),
             generation_provider=os.getenv("GENERATION_PROVIDER", "auto").lower(),
             local_embedding_dimension=_positive_int("LOCAL_EMBEDDING_DIMENSION", 512),
+            show_rag_debug=_boolean("SHOW_RAG_DEBUG"),
             oci_region=os.getenv("OCI_REGION", ""),
             oci_compartment_id=os.getenv("OCI_COMPARTMENT_ID", ""),
             oci_generation_model_id=os.getenv("OCI_GENERATION_MODEL_ID", ""),

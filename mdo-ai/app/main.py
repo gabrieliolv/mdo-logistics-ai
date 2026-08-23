@@ -2,18 +2,16 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
-import hashlib
 import logging
 from pathlib import Path
 
 import streamlit as st
 
-from app.services.agent import AgentError, LogisticsAgent, create_generation_service
-from app.services.document_processor import DocumentProcessingError, DocumentProcessor
-from app.services.embeddings import EmbeddingError, EmbeddingService, create_embedding_service
-from app.services.retriever import Retriever
-from app.services.vector_store import VectorStore, VectorStoreError
+from app.services.agent import AgentError
+from app.services.document_processor import DocumentProcessingError
+from app.services.embeddings import EmbeddingError
+from app.services.runtime import Runtime, create_runtime
+from app.services.vector_store import VectorStoreError
 from app.utils.config import ConfigurationError, Settings
 
 
@@ -33,75 +31,33 @@ SUGGESTED_QUESTIONS = (
 )
 
 
-@dataclass
-class Runtime:
-    retriever: Retriever
-    agent: LogisticsAgent
-    embedding_provider: str
-    generation_provider: str
-    document_count: int
-    chunk_count: int
-
-
-def _knowledge_fingerprint(
-    pdfs: list[Path], settings: Settings, embedding_service: EmbeddingService
-) -> str:
-    digest = hashlib.sha256()
-    digest.update(embedding_service.provider_name.encode("utf-8"))
-    digest.update(f"{settings.chunk_size}:{settings.chunk_overlap}".encode("utf-8"))
-    for path in pdfs:
-        digest.update(path.name.encode("utf-8"))
-        with path.open("rb") as document:
-            for block in iter(lambda: document.read(64 * 1024), b""):
-                digest.update(block)
-    return digest.hexdigest()
-
-
 @st.cache_resource(show_spinner="Preparando a base de conhecimento...")
 def build_runtime(settings: Settings) -> Runtime:
-    processor = DocumentProcessor(
-        data_dir=settings.data_dir,
-        chunk_size=settings.chunk_size,
-        chunk_overlap=settings.chunk_overlap,
-    )
-    pdfs = processor.find_pdfs()
-    if not pdfs:
-        raise DocumentProcessingError(
-            f"Nenhum documento PDF foi encontrado em {settings.data_dir}."
-        )
-
-    embedding_service = create_embedding_service(settings)
-    fingerprint = _knowledge_fingerprint(pdfs, settings, embedding_service)
-    vector_store = VectorStore.load(settings.cache_dir, fingerprint)
-    if vector_store is None:
-        chunks = processor.process_documents(pdfs)
-        embeddings = embedding_service.embed_documents(chunks)
-        vector_store = VectorStore()
-        vector_store.build(embeddings, chunks)
-        try:
-            vector_store.save(settings.cache_dir, fingerprint)
-        except OSError:
-            LOGGER.warning("Não foi possível persistir o índice local; seguindo em memória.")
-
-    generation_service = create_generation_service(settings)
-    retriever = Retriever(
-        embedding_service=embedding_service,
-        vector_store=vector_store,
-        top_k=settings.top_k,
-        minimum_relevance=settings.minimum_relevance,
-    )
-    return Runtime(
-        retriever=retriever,
-        agent=LogisticsAgent(generation_service),
-        embedding_provider=embedding_service.provider_name,
-        generation_provider=generation_service.provider_name,
-        document_count=len(pdfs),
-        chunk_count=len(vector_store.chunks),
-    )
+    return create_runtime(settings)
 
 
 def _display_name(filename: str) -> str:
     return Path(filename).stem.replace("_", " ").title()
+
+
+def _show_retrieved_context(results, *, show_debug: bool) -> None:
+    """Render the evidence that was supplied to the grounded generator."""
+    if not results:
+        return
+    with st.expander("Ver contexto recuperado"):
+        for index, result in enumerate(results):
+            chunk = result.chunk
+            st.markdown(f"**Fonte:** {_display_name(chunk.source)}")
+            st.markdown(f"**Página:** {chunk.page}")
+            if show_debug:
+                st.caption(
+                    f"Debug RAG · chunk {chunk.chunk_index} · "
+                    f"score de similaridade: {result.score:.3f}"
+                )
+            st.markdown("**Trecho:**")
+            st.write(chunk.content)
+            if index < len(results) - 1:
+                st.divider()
 
 
 def main() -> None:
@@ -184,11 +140,18 @@ def main() -> None:
     if response.sources:
         with st.expander("Fontes utilizadas", expanded=True):
             for source in response.sources:
+                relevance = (
+                    f" · relevância {source.score:.3f}"
+                    if settings.show_rag_debug
+                    else ""
+                )
                 st.markdown(
-                    f"- **{_display_name(source.document)}** — página {source.page}"
+                    f"- **{_display_name(source.document)}** — página {source.page}{relevance}"
                 )
     else:
         st.caption("Nenhuma fonte relevante foi localizada para esta pergunta.")
+
+    _show_retrieved_context(results, show_debug=settings.show_rag_debug)
 
 
 if __name__ == "__main__":

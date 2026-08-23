@@ -72,23 +72,29 @@ class VectorStore:
             if index >= 0
         ]
 
+    @staticmethod
+    def _cache_paths(directory: Path) -> tuple[Path, Path, Path]:
+        """Build cache paths without resolving a custom directory."""
+        cache_dir = Path(directory).expanduser()
+        return cache_dir, cache_dir / "index.faiss", cache_dir / "metadata.json"
+
     def save(self, directory: Path, fingerprint: str) -> None:
         if self.index is None:
             raise VectorStoreError("Não há índice para salvar.")
-        directory.mkdir(parents=True, exist_ok=True)
-        faiss.write_index(self.index, str(directory / "index.faiss"))
+        cache_dir, index_path, metadata_path = self._cache_paths(directory)
+        cache_dir.mkdir(parents=True, exist_ok=True)
+        faiss.write_index(self.index, str(index_path))
         payload = {
             "fingerprint": fingerprint,
             "chunks": [chunk.to_dict() for chunk in self.chunks],
         }
-        (directory / "metadata.json").write_text(
+        metadata_path.write_text(
             json.dumps(payload, ensure_ascii=False), encoding="utf-8"
         )
 
     @classmethod
     def load(cls, directory: Path, expected_fingerprint: str) -> "VectorStore" | None:
-        index_path = directory / "index.faiss"
-        metadata_path = directory / "metadata.json"
+        _, index_path, metadata_path = cls._cache_paths(directory)
         if not index_path.exists() or not metadata_path.exists():
             return None
         try:

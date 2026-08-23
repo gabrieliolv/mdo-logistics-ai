@@ -92,3 +92,4 @@ def test_out_of_documentation_question_is_refused(local_rag) -> None:
     response = agent.answer(question, retriever.retrieve(question))
 
     assert response.answer == NOT_FOUND_ANSWER
+    assert response.sources == ()

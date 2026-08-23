@@ -1,9 +1,15 @@
+import os
+from pathlib import Path
+import shutil
+from uuid import uuid4
+
 import numpy as np
 
 from app.services.document_processor import DocumentChunk
 from app.services.embeddings import EmbeddingService
 from app.services.retriever import Retriever
 from app.services.vector_store import VectorStore
+from app.utils.config import _safe_windows_cache_dir
 
 
 class FakeEmbeddingService(EmbeddingService):
@@ -55,3 +61,27 @@ def test_results_are_limited_by_top_k() -> None:
 
 def test_empty_question_returns_no_context() -> None:
     assert _retriever().retrieve("   ") == []
+
+
+def test_save_creates_directory_and_loads_faiss_index(tmp_path: Path) -> None:
+    store = VectorStore()
+    chunks = [DocumentChunk("D+1 significa próximo dia útil.", "guia.pdf", 1, 0)]
+    store.build(np.asarray([[1.0, 0.0]], dtype=np.float32), chunks)
+    cache_root = tmp_path / "inexistente"
+    if os.name == "nt":
+        cache_root = _safe_windows_cache_dir().parent / f"pytest-{uuid4().hex}"
+    cache_dir = cache_root / "vector_store"
+
+    try:
+        store.save(cache_dir, "fingerprint-de-teste")
+        loaded = VectorStore.load(cache_dir, "fingerprint-de-teste")
+
+        assert cache_dir.is_dir()
+        assert (cache_dir / "index.faiss").is_file()
+        assert (cache_dir / "metadata.json").is_file()
+        assert loaded is not None
+        assert loaded.chunks == chunks
+        assert loaded.search([1.0, 0.0], top_k=1)[0].chunk == chunks[0]
+    finally:
+        if os.name == "nt":
+            shutil.rmtree(cache_root, ignore_errors=True)

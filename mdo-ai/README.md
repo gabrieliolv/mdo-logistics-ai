@@ -109,12 +109,109 @@ source .venv/bin/activate
 Instale as dependências, copie a configuração de exemplo e inicie a interface:
 
 ```bash
-pip install -r requirements-dev.txt
+pip install -r requirements.txt
 cp .env.example .env
 streamlit run app/main.py
 ```
 
 No Windows, copie `.env.example` para `.env` pelo Explorador ou use `copy .env.example .env`. Acesse `http://localhost:8501`. O arquivo `.env` pode permanecer com os campos OCI vazios para usar o modo local.
+
+## Testando o agente localmente
+
+O RAG funciona sem credenciais OCI, chaves de API, internet ou container. Com `EMBEDDING_PROVIDER=auto` e `GENERATION_PROVIDER=auto` (os valores padrão), a ausência da configuração OCI seleciona automaticamente embeddings locais por hashing e geração extrativa fundamentada nos PDFs.
+
+Na pasta do projeto, execute:
+
+```bash
+python -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+streamlit run app/main.py
+```
+
+No Windows, ative o ambiente com:
+
+```powershell
+.venv\Scripts\activate
+```
+
+Abra [http://localhost:8501](http://localhost:8501). O índice FAISS é criado na primeira inicialização e reutilizado em `.cache/vector_store` nas perguntas seguintes. Para conferir o servidor, abra `http://localhost:8501/_stcore/health`; a resposta esperada é `ok`.
+
+Para visualizar os chunks, documento, página e score de similaridade que sustentam cada resposta, configure antes de iniciar:
+
+```dotenv
+SHOW_RAG_DEBUG=true
+```
+
+Sem essa variável, os detalhes permanecem recolhidos em **Ver contexto recuperado** e a interface não exibe scores.
+
+`CACHE_DIR` é opcional. Se ficar vazio, Linux e Docker usam `.cache/vector_store` no projeto. No Windows, quando esse caminho tiver caracteres não ASCII, a aplicação usa um diretório compatível em `LOCALAPPDATA`/`TEMP` (ou o fallback público ASCII). Para escolher o local manualmente, use por exemplo `CACHE_DIR=C:\mdo-cache\vector_store`.
+
+Também é possível testar o mesmo pipeline sem Streamlit:
+
+```bash
+python scripts/test_rag.py "O que significa D+1?"
+python scripts/test_rag.py --debug "Qual o prazo normal para AR externo?"
+```
+
+## Executando localmente no Windows
+
+Use o CMD e o Python Launcher para evitar dependência de configurações do `PATH`:
+
+```cmd
+git clone <URL_DO_REPOSITORIO>
+cd mdo-logistics-ai\mdo-ai
+py -3.11 -m venv .venv
+.venv\Scripts\activate
+python -m pip install --upgrade pip
+python -m pip install -r requirements.txt
+```
+
+O guia completo, incluindo pré-requisitos, cache, debug e solução de problemas, está em [docs/EXECUCAO_WINDOWS.md](docs/EXECUCAO_WINDOWS.md).
+
+## Testando o RAG pelo terminal
+
+```cmd
+python scripts\test_rag.py "O que significa D+1?"
+python scripts\test_rag.py "Qual o prazo normal para AR externo?"
+python scripts\test_rag.py "O que acontece se não houver bloco em estoque?"
+python scripts\test_rag.py "Onde consulto se o pedido está pronto?"
+python scripts\test_rag.py "Qual é o valor do frete para Uberaba?"
+```
+
+A última pergunta deve retornar que a informação não foi encontrada na documentação. Para executar a suíte automatizada, instale `requirements-dev.txt` e use `python -m pytest -q`.
+
+## Executando com Streamlit
+
+Com o ambiente virtual ativo, execute:
+
+```cmd
+python -m streamlit run app\main.py
+```
+
+Abra `http://localhost:8501`. Para depuração visual do RAG no CMD:
+
+```cmd
+set SHOW_RAG_DEBUG=true
+python -m streamlit run app\main.py
+```
+
+## Publicação no Streamlit Community Cloud
+
+O projeto é compatível com o fallback local: não requer credenciais OCI, caminhos absolutos locais ou um índice pré-existente. Os PDFs versionados em `data/` são carregados usando caminhos relativos ao projeto e o índice FAISS pode ser reconstruído após uma reinicialização.
+
+Como a aplicação está na subpasta `mdo-ai` deste repositório, selecione `mdo-ai/app/main.py` como **Main file path** na tela de criação do app. O `requirements.txt` na mesma subpasta é reconhecido pelo Community Cloud. Se `mdo-ai` for publicado como raiz de um repositório separado, o entrypoint passa a ser `app/main.py`.
+
+No Streamlit Community Cloud, conecte o GitHub, escolha repositório e branch, informe esse caminho e faça o deploy. Não inclua `.env` ou credenciais OCI; o modo `auto` usará o provider local na ausência dessa configuração. Consulte a documentação oficial sobre [arquivos em subpastas](https://docs.streamlit.io/deploy/streamlit-community-cloud/deploy-your-app/file-organization) e [dependências](https://docs.streamlit.io/deploy/streamlit-community-cloud/deploy-your-app/app-dependencies).
+
+Perguntas de validação manual:
+
+- `O que significa D+1?` — próximo dia útil.
+- `Qual o prazo normal para AR externo?` — 10 a 12 dias úteis.
+- `O que acontece se não houver bloco em estoque?` — acrescentar 3 dias úteis quando for preciso solicitar o bloco.
+- `Onde consulto se o pedido está pronto?` — DILAB.
+- `Se um pedido chegar ao escritório na sexta-feira, quando será conferido?` — segunda-feira, sem feriado.
+- `Qual é o valor do frete para Uberaba?` — a aplicação deve responder que não encontrou essa informação na documentação.
 
 ## Configuração OCI
 
